@@ -1,4 +1,5 @@
 import type { BoardData, MindMapNode, ShapeItem, StickyNote, TextItem } from '../types/board';
+import { buildConnectorPath, getConnectorEndpoints } from './connectors';
 import { getContrastText } from './id';
 import {
   computeBoardBounds,
@@ -16,6 +17,31 @@ function escapeXml(str: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+function wrapSvgLines(text: string, maxWidth: number, fontSize: number): string[] {
+  const approxCharW = fontSize * 0.56;
+  const maxChars = Math.max(4, Math.floor(maxWidth / approxCharW));
+  const out: string[] = [];
+  for (const para of (text || '').split('\n')) {
+    if (!para) {
+      out.push('');
+      continue;
+    }
+    const words = para.split(/\s+/);
+    let curr = '';
+    for (const word of words) {
+      const next = curr ? `${curr} ${word}` : word;
+      if (next.length > maxChars && curr) {
+        out.push(curr);
+        curr = word;
+      } else {
+        curr = next;
+      }
+    }
+    if (curr) out.push(curr);
+  }
+  return out.length ? out : [''];
 }
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -127,7 +153,7 @@ export function buildBoardSVGString(board: BoardData): { svg: string; width: num
     layouts[map.id] = computeMindMapLayout(map);
   }
 
-  const bounds = computeBoardBounds(layouts, board.items) ?? {
+  const bounds = computeBoardBounds(layouts, board.items, board.connectors, board.strokes) ?? {
     minX: -400,
     minY: -250,
     maxX: 400,
@@ -140,10 +166,26 @@ export function buildBoardSVGString(board: BoardData): { svg: string; width: num
   const width = Math.max(400, Math.ceil(bounds.maxX - bounds.minX + pad * 2));
   const height = Math.max(300, Math.ceil(bounds.maxY - bounds.minY + pad * 2));
 
+  // Collect connector arrow markers keyed by color
+  const markerIds = new Map<string, string>();
+  const defs: string[] = [];
+  for (const c of Object.values(board.connectors)) {
+    if (!c.arrowEnd) continue;
+    const col = c.color || '#2C2E33';
+    if (!markerIds.has(col)) {
+      const mid = `arrow-${markerIds.size}`;
+      markerIds.set(col, mid);
+      defs.push(
+        `<marker id="${mid}" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth"><path d="M 0 1 L 8 5 L 0 9 z" fill="${escapeXml(col)}" /></marker>`
+      );
+    }
+  }
+
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX} ${minY} ${width} ${height}" width="${width}" height="${height}" style="font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;">`,
+    defs.length ? `<defs>${defs.join('')}</defs>` : '',
     `<rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="${escapeXml(board.backgroundColor || '#F2F2F2')}" />`,
-  ];
+  ].filter(Boolean);
 
   // Frames behind everything
   for (const item of Object.values(board.items)) {
@@ -164,11 +206,13 @@ export function buildBoardSVGString(board: BoardData): { svg: string; width: num
     }
   }
 
-  // Manual connectors
+  // Manual connectors (attached endpoints, curve/angle style, dashed, arrowhead)
   for (const c of Object.values(board.connectors)) {
-    const d = `M ${c.fromPoint.x} ${c.fromPoint.y} L ${c.toPoint.x} ${c.toPoint.y}`;
+    const { from, to } = getConnectorEndpoints(c, board.items);
+    const d = buildConnectorPath(from, to, c.style);
+    const mid = c.arrowEnd ? markerIds.get(c.color || '#2C2E33') : undefined;
     parts.push(
-      `<path d="${d}" fill="none" stroke="${escapeXml(c.color)}" stroke-width="${c.strokeWidth}" ${c.dashed ? 'stroke-dasharray="6 5"' : ''} stroke-linecap="round" />`
+      `<path d="${d}" fill="none" stroke="${escapeXml(c.color)}" stroke-width="${c.strokeWidth}" ${c.dashed ? 'stroke-dasharray="7 5"' : ''} ${mid ? `marker-end="url(#${mid})"` : ''} stroke-linecap="round" />`
     );
   }
 
@@ -186,9 +230,18 @@ export function buildBoardSVGString(board: BoardData): { svg: string; width: num
     if (item.kind === 'sticky') {
       const s = item as StickyNote;
       parts.push(
-        `<rect x="${s.x}" y="${s.y}" width="${s.width}" height="${s.height}" rx="4" fill="${escapeXml(s.color)}" stroke="rgba(0,0,0,0.06)" />`,
-        `<text x="${s.x + s.width / 2}" y="${s.y + s.height / 2}" text-anchor="middle" dominant-baseline="central" font-size="${s.fontSize}" fill="${escapeXml(s.textColor ?? '#1F2329')}">${escapeXml(s.text)}</text>`
+        `<rect x="${s.x}" y="${s.y}" width="${s.width}" height="${s.height}" rx="4" fill="${escapeXml(s.color)}" stroke="rgba(0,0,0,0.06)" />`
       );
+      if (s.text) {
+        const lines = wrapSvgLines(s.text, s.width - 32, s.fontSize);
+        const lh = s.fontSize * 1.35;
+        const startY = s.y + s.height / 2 - ((lines.length - 1) * lh) / 2;
+        lines.forEach((line, idx) => {
+          parts.push(
+            `<text x="${s.x + s.width / 2}" y="${(startY + idx * lh).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-size="${s.fontSize}" font-weight="${s.bold ? 700 : 400}" font-style="${s.italic ? 'italic' : 'normal'}" fill="${escapeXml(s.textColor ?? '#1F2329')}">${escapeXml(line)}</text>`
+          );
+        });
+      }
     } else if (item.kind === 'shape') {
       const sh = item as ShapeItem;
       if (sh.shape === 'ellipse') {
@@ -208,15 +261,26 @@ export function buildBoardSVGString(board: BoardData): { svg: string; width: num
         );
       }
       if (sh.text) {
-        parts.push(
-          `<text x="${sh.x + sh.width / 2}" y="${sh.y + sh.height / 2}" text-anchor="middle" dominant-baseline="central" font-size="${sh.fontSize}" fill="${escapeXml(sh.textColor)}">${escapeXml(sh.text)}</text>`
-        );
+        const lines = wrapSvgLines(sh.text, sh.width - 28, sh.fontSize);
+        const lh = sh.fontSize * 1.3;
+        const startY = sh.y + sh.height / 2 - ((lines.length - 1) * lh) / 2;
+        lines.forEach((line, idx) => {
+          parts.push(
+            `<text x="${sh.x + sh.width / 2}" y="${(startY + idx * lh).toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-size="${sh.fontSize}" font-weight="${sh.bold ? 600 : 400}" fill="${escapeXml(sh.textColor)}">${escapeXml(line)}</text>`
+          );
+        });
       }
     } else if (item.kind === 'text') {
       const t = item as TextItem;
-      parts.push(
-        `<text x="${t.x}" y="${t.y + t.fontSize}" font-size="${t.fontSize}" font-weight="${t.bold ? 700 : 400}" fill="${escapeXml(t.color)}">${escapeXml(t.text)}</text>`
-      );
+      const lines = wrapSvgLines(t.text, t.width - 12, t.fontSize);
+      const lh = t.fontSize * 1.3;
+      const anchor = t.align === 'center' ? 'middle' : t.align === 'right' ? 'end' : 'start';
+      const tx = t.align === 'center' ? t.x + t.width / 2 : t.align === 'right' ? t.x + t.width - 6 : t.x + 6;
+      lines.forEach((line, idx) => {
+        parts.push(
+          `<text x="${tx.toFixed(1)}" y="${(t.y + t.fontSize + idx * lh).toFixed(1)}" text-anchor="${anchor}" font-size="${t.fontSize}" font-weight="${t.bold ? 700 : 400}" font-style="${t.italic ? 'italic' : 'normal'}" fill="${escapeXml(t.color)}">${escapeXml(line)}</text>`
+        );
+      });
     }
   }
 

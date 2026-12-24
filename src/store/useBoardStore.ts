@@ -48,6 +48,22 @@ interface StoreHistoryState {
   future: BoardData[];
 }
 
+function normalizeBoard(raw: Partial<BoardData>): BoardData {
+  const validGrid = raw.gridStyle === 'dots' || raw.gridStyle === 'none' ? raw.gridStyle : 'grid';
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : createId('board'),
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title : 'Untitled Mind Map',
+    emoji: typeof raw.emoji === 'string' && raw.emoji ? raw.emoji : '🧠',
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+    gridStyle: validGrid,
+    backgroundColor: typeof raw.backgroundColor === 'string' && raw.backgroundColor ? raw.backgroundColor : '#F2F2F2',
+    mindMaps: raw.mindMaps && typeof raw.mindMaps === 'object' && !Array.isArray(raw.mindMaps) ? raw.mindMaps : {},
+    items: raw.items && typeof raw.items === 'object' && !Array.isArray(raw.items) ? raw.items : {},
+    connectors: raw.connectors && typeof raw.connectors === 'object' && !Array.isArray(raw.connectors) ? raw.connectors : {},
+    strokes: raw.strokes && typeof raw.strokes === 'object' && !Array.isArray(raw.strokes) ? raw.strokes : {},
+  };
+}
+
 function loadInitialState(): StoreHistoryState {
   let boards: BoardData[] | null = null;
   try {
@@ -55,7 +71,9 @@ function loadInitialState(): StoreHistoryState {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.id) {
-        boards = parsed as BoardData[];
+        boards = parsed
+          .filter((b) => b && typeof b === 'object')
+          .map((b) => normalizeBoard(b as Partial<BoardData>));
       }
     }
   } catch {
@@ -260,7 +278,7 @@ export function useBoardStore() {
 
   const fitToContent = useCallback(
     (containerW: number, containerH: number, padding = 108) => {
-      const bounds = computeBoardBounds(layouts, board.items);
+      const bounds = computeBoardBounds(layouts, board.items, board.connectors, board.strokes);
       if (!bounds) {
         animateViewportTo({ x: containerW / 2, y: containerH / 2, zoom: 1 });
         return;
@@ -284,23 +302,59 @@ export function useBoardStore() {
         zoom,
       });
     },
-    [layouts, board.items, animateViewportTo]
+    [layouts, board.items, board.connectors, board.strokes, animateViewportTo]
   );
 
   const focusNode = useCallback(
     (mapId: string, nodeId: string, containerW: number, containerH: number, minZoom = 0.85) => {
-      const layout = layouts[mapId];
-      const node = layout?.map.nodes[nodeId];
-      if (!node) return;
+      const rawMap = board.mindMaps[mapId];
+      const rawNode = rawMap?.nodes[nodeId];
+      if (!rawMap || !rawNode) return;
+
+      // Expand any collapsed ancestors so the target node becomes visible
+      let hasCollapsedAncestor = false;
+      const ancestorIds: string[] = [];
+      let curr = rawNode;
+      const seen = new Set<string>();
+      while (curr.parentId && !seen.has(curr.id)) {
+        seen.add(curr.id);
+        const parent = rawMap.nodes[curr.parentId];
+        if (!parent) break;
+        if (parent.collapsed) {
+          hasCollapsedAncestor = true;
+          ancestorIds.push(parent.id);
+        }
+        curr = parent;
+      }
+
+      let targetNode = layouts[mapId]?.map.nodes[nodeId];
+      if (hasCollapsedAncestor) {
+        mutateBoard((draft) => {
+          const m = draft.mindMaps[mapId];
+          if (!m) return;
+          for (const aid of ancestorIds) {
+            if (m.nodes[aid]) m.nodes[aid].collapsed = false;
+          }
+        }, false);
+        const expandedMap = cloneBoard(board).mindMaps[mapId];
+        if (expandedMap) {
+          for (const aid of ancestorIds) {
+            if (expandedMap.nodes[aid]) expandedMap.nodes[aid].collapsed = false;
+          }
+          targetNode = computeMindMapLayout(expandedMap).map.nodes[nodeId];
+        }
+      }
+
+      if (!targetNode) return;
       const zoom = clamp(Math.max(viewport.zoom, minZoom), 0.35, 1.8);
       selectNode(mapId, nodeId);
       animateViewportTo({
-        x: containerW / 2 - node.x * zoom,
-        y: containerH / 2 - node.y * zoom,
+        x: containerW / 2 - targetNode.x * zoom,
+        y: containerH / 2 - targetNode.y * zoom,
         zoom,
       });
     },
-    [layouts, viewport.zoom, selectNode, animateViewportTo]
+    [board, layouts, mutateBoard, viewport.zoom, selectNode, animateViewportTo]
   );
 
   const focusRect = useCallback(
@@ -551,6 +605,9 @@ export function useBoardStore() {
           const ids = applyColorToSubtree ? getSubtreeIds(map, nodeId) : [nodeId];
           for (const id of ids) {
             Object.assign(map.nodes[id], patch);
+            if (id === map.rootId && patch.text !== undefined) {
+              map.title = patch.text;
+            }
           }
         }
       });
@@ -579,6 +636,7 @@ export function useBoardStore() {
         const newParent = map.nodes[newParentId];
         if (!node || !newParent || !node.parentId) return; // cannot reparent root
         if (isDescendant(map, nodeId, newParentId)) return; // prevent cycle
+        if (node.parentId === newParentId && (!sideOverride || node.side === sideOverride)) return;
 
         const oldParent = map.nodes[node.parentId];
         if (oldParent) {
@@ -588,11 +646,14 @@ export function useBoardStore() {
         newParent.collapsed = false;
         newParent.childIds.push(nodeId);
 
+        const subIds = getSubtreeIds(map, nodeId);
         if (newParentId === map.rootId) {
-          if (sideOverride) node.side = sideOverride;
+          const nextSide = sideOverride ?? node.side;
+          if (nextSide) {
+            for (const sid of subIds) map.nodes[sid].side = nextSide;
+          }
         } else {
           // Inherit new parent's branch color & side
-          const subIds = getSubtreeIds(map, nodeId);
           for (const sid of subIds) {
             map.nodes[sid].side = newParent.side;
             map.nodes[sid].color = newParent.color;
@@ -696,6 +757,7 @@ export function useBoardStore() {
             if (root) {
               root.color = '#2C3E8F';
               delete root.fillColor;
+              delete root.textColor;
             }
             const visitMono = (id: string, depth: number) => {
               const n = map.nodes[id];
@@ -703,6 +765,7 @@ export function useBoardStore() {
               if (depth > 0) {
                 n.color = depth === 1 ? '#4262FF' : '#86B8FF';
                 delete n.fillColor;
+                delete n.textColor;
               }
               n.childIds.forEach((cid) => visitMono(cid, depth + 1));
             };
@@ -711,6 +774,7 @@ export function useBoardStore() {
             if (root) {
               root.color = patch.theme === 'outlined' ? '#AAA3FF' : '#2C2E33';
               delete root.fillColor;
+              delete root.textColor;
             }
             if (root) {
               root.childIds.forEach((cid, idx) => {
@@ -718,6 +782,7 @@ export function useBoardStore() {
                 for (const sid of getSubtreeIds(map, cid)) {
                   map.nodes[sid].color = col;
                   delete map.nodes[sid].fillColor;
+                  delete map.nodes[sid].textColor;
                 }
               });
             }
@@ -784,19 +849,50 @@ export function useBoardStore() {
     [layouts, mutateBoard, selectItem]
   );
 
-  const deleteSelection = useCallback(() => {
+  const deleteSelection = useCallback((): { deleted: boolean; blockedByLock: boolean } => {
     if (
       selection.nodeIds.length === 0 &&
       selection.itemIds.length === 0 &&
       !selection.connectorId
     ) {
-      return;
+      return { deleted: false, blockedByLock: false };
     }
+
+    let blockedByLock = false;
+    let deletedAny = false;
+
+    const deletableItemIds = selection.itemIds.filter((id) => {
+      const it = board.items[id];
+      if (!it) return false;
+      if (it.locked) {
+        blockedByLock = true;
+        return false;
+      }
+      return true;
+    });
+
+    const deletableNodeIds = selection.activeMapId
+      ? selection.nodeIds.filter((id) => {
+          const n = board.mindMaps[selection.activeMapId!]?.nodes[id];
+          if (!n) return false;
+          if (n.locked) {
+            blockedByLock = true;
+            return false;
+          }
+          return true;
+        })
+      : [];
+
+    if (!selection.connectorId && deletableItemIds.length === 0 && deletableNodeIds.length === 0) {
+      return { deleted: false, blockedByLock };
+    }
+
+    deletedAny = true;
     mutateBoard((draft) => {
       if (selection.connectorId) {
         delete draft.connectors[selection.connectorId];
       }
-      for (const itemId of selection.itemIds) {
+      for (const itemId of deletableItemIds) {
         delete draft.items[itemId];
         // Clean attached connectors
         for (const [cid, conn] of Object.entries(draft.connectors)) {
@@ -805,10 +901,10 @@ export function useBoardStore() {
           }
         }
       }
-      if (selection.activeMapId && selection.nodeIds.length > 0) {
+      if (selection.activeMapId && deletableNodeIds.length > 0) {
         const map = draft.mindMaps[selection.activeMapId];
         if (map) {
-          for (const nodeId of selection.nodeIds) {
+          for (const nodeId of deletableNodeIds) {
             if (!map.nodes[nodeId]) continue;
             if (nodeId === map.rootId) {
               delete draft.mindMaps[map.id];
@@ -826,7 +922,8 @@ export function useBoardStore() {
       }
     });
     clearSelection();
-  }, [selection, mutateBoard, clearSelection]);
+    return { deleted: deletedAny, blockedByLock };
+  }, [selection, board.items, board.mindMaps, mutateBoard, clearSelection]);
 
   const duplicateSelection = useCallback(() => {
     if (selection.itemIds.length > 0) {
@@ -907,6 +1004,7 @@ export function useBoardStore() {
             id: nid,
             parentId,
             childIds: cids,
+            manualPos: s.manualPos ? { x: s.manualPos.x + 30, y: s.manualPos.y + 56 } : undefined,
           };
           for (const ch of s.childIds) cids.push(cloneSub(ch, nid));
           return nid;
@@ -1160,7 +1258,7 @@ export function useBoardStore() {
   }, [clearSelection]);
 
   const importBoardData = useCallback((data: BoardData) => {
-    const imported = cloneBoard(data);
+    const imported = normalizeBoard(cloneBoard(data));
     imported.id = createId('board');
     imported.updatedAt = Date.now();
     setHistory((prev) => ({

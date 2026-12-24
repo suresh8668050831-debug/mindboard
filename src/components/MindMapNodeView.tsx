@@ -21,7 +21,7 @@ interface MindMapNodeViewProps {
   readOnly?: boolean;
   onPointerDown: (e: React.PointerEvent, mapId: string, node: MindMapNode) => void;
   onDoubleClick: (e: React.MouseEvent, mapId: string, node: MindMapNode) => void;
-  onCommitText: (mapId: string, nodeId: string, text: string) => void;
+  onCommitText: (mapId: string, nodeId: string, text: string, recordHistory?: boolean) => void;
   onCancelEdit: () => void;
   onEditKeyDown: (e: React.KeyboardEvent, mapId: string, nodeId: string, text: string) => void;
   onAddChild: (mapId: string, parentId: string, side?: 'left' | 'right') => void;
@@ -114,12 +114,16 @@ export const MindMapNodeView: React.FC<MindMapNodeViewProps> = React.memo(
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const ignoreBlurRef = useRef(false);
     const didSelectRef = useRef(false);
+    const initialTextRef = useRef(node.text);
+    const didRecordHistoryRef = useRef(false);
     const [draft, setDraft] = useState(node.text);
 
     useEffect(() => {
       if (editing) {
         ignoreBlurRef.current = false;
         didSelectRef.current = false;
+        initialTextRef.current = node.text;
+        didRecordHistoryRef.current = false;
         setDraft(node.text);
       }
     }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -278,20 +282,30 @@ export const MindMapNodeView: React.FC<MindMapNodeViewProps> = React.memo(
               onChange={(e) => {
                 const val = e.target.value;
                 setDraft(val);
-                onCommitText(map.id, node.id, val);
+                const shouldRecord = !didRecordHistoryRef.current && val !== initialTextRef.current;
+                if (shouldRecord) didRecordHistoryRef.current = true;
+                onCommitText(map.id, node.id, val, shouldRecord);
                 e.target.style.height = 'auto';
                 e.target.style.height = `${Math.max(e.target.scrollHeight, Math.round(fontSize * 1.3))}px`;
               }}
               onBlur={() => {
                 if (ignoreBlurRef.current) return;
-                onCommitText(map.id, node.id, draft);
+                if (draft !== initialTextRef.current) {
+                  const shouldRecord = !didRecordHistoryRef.current;
+                  didRecordHistoryRef.current = true;
+                  onCommitText(map.id, node.id, draft, shouldRecord);
+                }
                 onCancelEdit();
               }}
               onKeyDown={(e) => {
                 e.stopPropagation();
                 if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey) || e.key === 'Escape') {
                   ignoreBlurRef.current = true;
-                  onCommitText(map.id, node.id, draft);
+                  if (draft !== initialTextRef.current) {
+                    const shouldRecord = !didRecordHistoryRef.current;
+                    didRecordHistoryRef.current = true;
+                    onCommitText(map.id, node.id, draft, shouldRecord);
+                  }
                 }
                 onEditKeyDown(e, map.id, node.id, draft);
               }}

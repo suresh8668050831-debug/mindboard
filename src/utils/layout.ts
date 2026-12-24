@@ -121,6 +121,7 @@ export function measureNodeSize(
   const extraEmojiW = node.emoji ? fontSize + 10 : 0;
   const extraLinkW = node.link ? 22 : 0;
   const extraNoteW = node.note ? 18 : 0;
+  const extraLockW = node.locked ? 18 : 0;
   const padX = shape === 'none' ? 12 : shape === 'pill' ? (depth === 0 ? 32 : 22) : depth === 0 ? 28 : 18;
   const padY = shape === 'none' ? 8 : shape === 'pill' ? (depth === 0 ? 16 : 10) : depth === 0 ? 16 : 11;
 
@@ -142,9 +143,22 @@ export function measureNodeSize(
         const test = current ? `${current} ${word}` : word;
         const w = ctx.measureText(test).width;
         if (w > maxTextWidth && current) {
-          longestLine = Math.max(longestLine, ctx.measureText(current).width);
+          longestLine = Math.max(longestLine, Math.min(ctx.measureText(current).width, maxTextWidth + 30));
           totalLines += 1;
-          current = word;
+          const wordW = ctx.measureText(word).width;
+          if (wordW > maxTextWidth + 30) {
+            const wrapped = Math.ceil(wordW / (maxTextWidth + 30));
+            totalLines += wrapped - 1;
+            longestLine = Math.max(longestLine, maxTextWidth + 30);
+            current = '';
+          } else {
+            current = word;
+          }
+        } else if (!current && w > maxTextWidth + 30) {
+          const wrapped = Math.ceil(w / (maxTextWidth + 30));
+          totalLines += wrapped;
+          longestLine = Math.max(longestLine, maxTextWidth + 30);
+          current = '';
         } else {
           current = test;
         }
@@ -166,7 +180,7 @@ export function measureNodeSize(
 
   const lineHeight = fontSize * 1.32;
   const textHeight = Math.max(1, totalLines) * lineHeight;
-  const width = Math.max(minWidth, Math.ceil(longestLine + padX * 2 + extraEmojiW + extraLinkW + extraNoteW));
+  const width = Math.max(minWidth, Math.ceil(longestLine + padX * 2 + extraEmojiW + extraLinkW + extraNoteW + extraLockW));
   const minHeight = shape === 'none' ? 30 : depth === 0 ? 54 : 38;
   const height = Math.max(minHeight, Math.ceil(textHeight + padY * 2));
 
@@ -479,17 +493,20 @@ export function computeMindMapLayout(inputMap: MindMap): LayoutResult {
       }
 
       // When manual mode moves a child across its parent, adapt endpoints smartly
+      let visualSide: 'left' | 'right' | 'down' = side;
       if (!inputMap.autoLayout && side !== 'down') {
         if (child.x < parent.x - parent.width * 0.2 && side === 'right') {
           fromX = parent.x - parent.width / 2;
           toX = child.x + child.width / 2;
+          visualSide = 'left';
         } else if (child.x > parent.x + parent.width * 0.2 && side === 'left') {
           fromX = parent.x + parent.width / 2;
           toX = child.x - child.width / 2;
+          visualSide = 'right';
         }
       }
 
-      const path = buildBranchPath(fromX, fromY, toX, toY, side, inputMap.lineStyle, cShape === 'none' ? child.width : 0);
+      const path = buildBranchPath(fromX, fromY, toX, toY, visualSide, inputMap.lineStyle, cShape === 'none' ? child.width : 0);
 
       edges.push({
         id: `${parentId}->${cid}`,
@@ -662,7 +679,9 @@ export function findNeighborNode(
  */
 export function computeBoardBounds(
   layouts: Record<string, LayoutResult>,
-  items: Record<string, { x: number; y: number; width: number; height: number }>
+  items: Record<string, { x: number; y: number; width: number; height: number; kind?: string }>,
+  connectors?: Record<string, { fromPoint: { x: number; y: number }; toPoint: { x: number; y: number }; fromId?: string; toId?: string }>,
+  strokes?: Record<string, { points: { x: number; y: number }[]; width?: number }>
 ): { minX: number; minY: number; maxX: number; maxY: number } | null {
   let minX = Infinity;
   let minY = Infinity;
@@ -681,9 +700,38 @@ export function computeBoardBounds(
 
   for (const item of Object.values(items)) {
     minX = Math.min(minX, item.x);
-    minY = Math.min(minY, item.y);
+    minY = Math.min(minY, item.kind === 'frame' ? item.y - 28 : item.y);
     maxX = Math.max(maxX, item.x + item.width);
     maxY = Math.max(maxY, item.y + item.height);
+  }
+
+  if (connectors) {
+    for (const c of Object.values(connectors)) {
+      if (!c.fromId) {
+        minX = Math.min(minX, c.fromPoint.x);
+        minY = Math.min(minY, c.fromPoint.y);
+        maxX = Math.max(maxX, c.fromPoint.x);
+        maxY = Math.max(maxY, c.fromPoint.y);
+      }
+      if (!c.toId) {
+        minX = Math.min(minX, c.toPoint.x);
+        minY = Math.min(minY, c.toPoint.y);
+        maxX = Math.max(maxX, c.toPoint.x);
+        maxY = Math.max(maxY, c.toPoint.y);
+      }
+    }
+  }
+
+  if (strokes) {
+    for (const s of Object.values(strokes)) {
+      const pad = (s.width ?? 2) / 2;
+      for (const p of s.points) {
+        minX = Math.min(minX, p.x - pad);
+        minY = Math.min(minY, p.y - pad);
+        maxX = Math.max(maxX, p.x + pad);
+        maxY = Math.max(maxY, p.y + pad);
+      }
+    }
   }
 
   if (!Number.isFinite(minX)) return null;

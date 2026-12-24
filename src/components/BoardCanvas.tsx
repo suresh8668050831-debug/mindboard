@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BoardStore } from '../store/useBoardStore';
 import type {
   CanvasItem,
-  ConnectorItem,
   MindMapNode,
   Point,
   ScrollMode,
   ShapeKind,
   ToolType,
 } from '../types/board';
+import { buildConnectorPath, getConnectorEndpoints } from '../utils/connectors';
 import { clamp } from '../utils/id';
 import { isDescendant, isNodeVisible } from '../utils/layout';
 import { CanvasItemView } from './CanvasItemViews';
@@ -41,65 +41,6 @@ function buildSmoothStrokePath(points: Point[]): string {
   const last = points[points.length - 1];
   d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
   return d;
-}
-
-function getConnectorEndpoints(
-  conn: ConnectorItem,
-  items: Record<string, CanvasItem>
-): { from: Point; to: Point } {
-  let from = conn.fromPoint;
-  let to = conn.toPoint;
-  if (conn.fromId && items[conn.fromId]) {
-    const it = items[conn.fromId];
-    from = { x: it.x + it.width / 2, y: it.y + it.height / 2 };
-  }
-  if (conn.toId && items[conn.toId]) {
-    const it = items[conn.toId];
-    to = { x: it.x + it.width / 2, y: it.y + it.height / 2 };
-  }
-  // Clip slightly to item border when attached
-  if (conn.fromId && items[conn.fromId]) {
-    const it = items[conn.fromId];
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const t = Math.min(
-      Math.abs(dx) > 0.01 ? (it.width / 2) / Math.abs(dx) : Infinity,
-      Math.abs(dy) > 0.01 ? (it.height / 2) / Math.abs(dy) : Infinity
-    );
-    if (Number.isFinite(t) && t < 1) {
-      from = { x: from.x + dx * t, y: from.y + dy * t };
-    }
-  }
-  if (conn.toId && items[conn.toId]) {
-    const it = items[conn.toId];
-    const dx = from.x - to.x;
-    const dy = from.y - to.y;
-    const t = Math.min(
-      Math.abs(dx) > 0.01 ? (it.width / 2) / Math.abs(dx) : Infinity,
-      Math.abs(dy) > 0.01 ? (it.height / 2) / Math.abs(dy) : Infinity
-    );
-    if (Number.isFinite(t) && t < 1) {
-      to = { x: to.x + dx * t, y: to.y + dy * t };
-    }
-  }
-  return { from, to };
-}
-
-function buildConnectorPath(from: Point, to: Point, style: ConnectorItem['style']): string {
-  if (style === 'straight') {
-    return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} L ${to.x.toFixed(1)} ${to.y.toFixed(1)}`;
-  }
-  if (style === 'angled') {
-    const midX = (from.x + to.x) / 2;
-    return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} L ${midX.toFixed(1)} ${from.y.toFixed(1)} L ${midX.toFixed(1)} ${to.y.toFixed(1)} L ${to.x.toFixed(1)} ${to.y.toFixed(1)}`;
-  }
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const cx1 = from.x + dx * 0.45;
-  const cy1 = from.y + (Math.abs(dx) < Math.abs(dy) ? dy * 0.15 : 0);
-  const cx2 = to.x - dx * 0.45;
-  const cy2 = to.y - (Math.abs(dx) < Math.abs(dy) ? dy * 0.15 : 0);
-  return `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} C ${cx1.toFixed(1)} ${cy1.toFixed(1)}, ${cx2.toFixed(1)} ${cy2.toFixed(1)}, ${to.x.toFixed(1)} ${to.y.toFixed(1)}`;
 }
 
 export const BoardCanvas: React.FC<BoardCanvasProps> = ({
@@ -162,6 +103,7 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = ({
     penPoints?: Point[];
     dropTargetId?: string | null;
     dropSide?: 'left' | 'right';
+    isManualDrag?: boolean;
   }>({
     type: null,
     startScreenX: 0,
@@ -659,6 +601,7 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = ({
       const shouldManualMove = !map.autoLayout && !forceReparent;
 
       if (shouldManualMove) {
+        inter.isManualDrag = true;
         if (!inter.historyRecorded) {
           store.snapshotHistory();
           inter.historyRecorded = true;
@@ -680,6 +623,7 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = ({
           isManualDrag: true,
         });
       } else {
+        inter.isManualDrag = false;
         // Auto-layout drag-to-reparent OR flip level-1 branch side!
         const { targetId, side } = findDropTarget(inter.mapId, inter.nodeId, w.x, w.y);
         inter.dropTargetId = targetId;
@@ -780,7 +724,7 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = ({
 
     if (inter.type === 'node' && inter.mapId && inter.nodeId && !inter.isRoot && inter.moved) {
       const map = layouts[inter.mapId]?.map;
-      if (map && !dragNodeState?.isManualDrag) {
+      if (map && !inter.isManualDrag) {
         if (inter.dropTargetId) {
           store.reparentNode(inter.mapId, inter.nodeId, inter.dropTargetId, inter.dropSide);
         } else {
@@ -827,7 +771,6 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = ({
     (e: React.MouseEvent, mapId: string, node: MindMapNode) => {
       e.stopPropagation();
       if (presentationMode || node.locked) return;
-      store.snapshotHistory();
       store.selectNode(mapId, node.id);
       store.setEditingNodeId(node.id);
     },
@@ -838,7 +781,6 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = ({
     (e: React.MouseEvent, item: CanvasItem) => {
       e.stopPropagation();
       if (presentationMode || item.locked) return;
-      store.snapshotHistory();
       store.selectItem(item.id);
       store.setEditingItemId(item.id);
     },
@@ -935,7 +877,9 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = ({
               onPointerDown={handleItemPointerDown}
               onResizePointerDown={handleResizePointerDown}
               onDoubleClick={handleItemDoubleClick}
-              onCommitText={(id, text) => store.updateItem(id, { text } as Partial<CanvasItem>, false)}
+              onCommitText={(id, text, recordHistory) =>
+                store.updateItem(id, { text } as Partial<CanvasItem>, Boolean(recordHistory))
+              }
               onRenameFrame={(id, title) => store.updateItem(id, { title } as Partial<CanvasItem>, true)}
               onCancelEdit={() => store.setEditingItemId(null)}
             />
@@ -1107,7 +1051,9 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = ({
               onPointerDown={handleItemPointerDown}
               onResizePointerDown={handleResizePointerDown}
               onDoubleClick={handleItemDoubleClick}
-              onCommitText={(id, text) => store.updateItem(id, { text } as Partial<CanvasItem>, false)}
+              onCommitText={(id, text, recordHistory) =>
+                store.updateItem(id, { text } as Partial<CanvasItem>, Boolean(recordHistory))
+              }
               onCancelEdit={() => store.setEditingItemId(null)}
             />
           ))}
@@ -1131,7 +1077,9 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = ({
                 readOnly={presentationMode}
                 onPointerDown={handleNodePointerDown}
                 onDoubleClick={handleNodeDoubleClick}
-                onCommitText={(mapId, nodeId, text) => store.updateNode(mapId, nodeId, { text }, false, false)}
+                onCommitText={(mapId, nodeId, text, recordHistory) =>
+                  store.updateNode(mapId, nodeId, { text }, false, Boolean(recordHistory))
+                }
                 onCancelEdit={() => store.setEditingNodeId(null)}
                 onEditKeyDown={handleNodeEditKeyDown}
                 onAddChild={(mapId, parentId, side) => store.addChildNode(mapId, parentId, side, true)}

@@ -53,10 +53,12 @@ export function darkenHex(hex: string, amount = 0.14): string {
 export function normalizeUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^(https?|mailto):/i.test(trimmed)) return trimmed;
+  if (/^(javascript|data|vbscript):/i.test(trimmed)) return '';
   return `https://${trimmed}`;
 }
 
 export function clamp(val: number, min: number, max: number): number {
+  if (min > max) return (min + max) / 2;
   return Math.max(min, Math.min(max, val));
 }

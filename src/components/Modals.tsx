@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { TEMPLATES } from '../data/templates';
+import { BLANK_TEMPLATE, TEMPLATES } from '../data/templates';
 import type { BoardStore } from '../store/useBoardStore';
 import type { ActiveModal } from '../types/board';
 import {
@@ -293,8 +293,7 @@ export const Modals: React.FC<ModalsProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const tpl = TEMPLATES[4];
-                  store.createBoardFromTemplate(tpl);
+                  store.createBoardFromTemplate(BLANK_TEMPLATE);
                   onClose();
                   onAfterBoardChange();
                 }}
@@ -458,7 +457,7 @@ export const Modals: React.FC<ModalsProps> = ({
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-[15px] font-bold text-[#1F2329]">Link on "{modalNode.text}"</h3>
+            <h3 className="text-[15px] font-bold text-[#1F2329]">Link on "{modalNode.text || 'Untitled'}"</h3>
             <button type="button" onClick={onClose} className="p-1 rounded hover:bg-black/6 cursor-pointer">
               <X size={16} />
             </button>
@@ -522,7 +521,7 @@ export const Modals: React.FC<ModalsProps> = ({
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-[15px] font-bold text-[#1F2329]">Note: {modalNode.text}</h3>
+            <h3 className="text-[15px] font-bold text-[#1F2329]">Note: {modalNode.text || 'Untitled'}</h3>
             <button type="button" onClick={onClose} className="p-1 rounded hover:bg-black/6 cursor-pointer">
               <X size={16} />
             </button>

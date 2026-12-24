@@ -16,7 +16,7 @@ export const Minimap: React.FC<MinimapProps> = ({ store, containerSize }) => {
   const draggingRef = useRef(false);
 
   const info = useMemo(() => {
-    const raw = computeBoardBounds(layouts, board.items) ?? {
+    const raw = computeBoardBounds(layouts, board.items, board.connectors, board.strokes) ?? {
       minX: -500,
       minY: -350,
       maxX: 500,

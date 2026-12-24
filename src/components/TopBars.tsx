@@ -70,7 +70,13 @@ export const TopBars: React.FC<TopBarsProps> = ({
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        if (parsed && typeof parsed === 'object' && parsed.mindMaps) {
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          parsed.mindMaps &&
+          typeof parsed.mindMaps === 'object' &&
+          !Array.isArray(parsed.mindMaps)
+        ) {
           store.importBoardData(parsed);
           onToast(`Imported "${parsed.title || 'Board'}"`);
         } else {
@@ -101,33 +107,33 @@ export const TopBars: React.FC<TopBarsProps> = ({
       />
 
       {/* Top-Left Floating Bar (Miro-authentic chrome) */}
-      <header className="fixed top-3 left-3 z-40 flex items-center gap-1 h-12 px-2.5 rounded-xl ui-panel">
+      <header className="fixed top-3 left-3 z-40 flex items-center gap-0.5 sm:gap-1 h-12 px-1.5 sm:px-2.5 rounded-xl ui-panel">
         {/* Brand Wordmark */}
         <button
           type="button"
           onClick={onOpenBoards}
           title="All boards"
-          className="flex items-center gap-2 px-1.5 py-1 rounded-lg hover:bg-black/5 transition-colors cursor-pointer"
+          className="flex items-center gap-2 px-1 sm:px-1.5 py-1 rounded-lg hover:bg-black/5 transition-colors cursor-pointer shrink-0"
         >
           <span className="flex items-center justify-center w-6 h-6 rounded-md bg-[#FFD02F] shadow-xs">
             <svg viewBox="0 0 20 20" className="w-4 h-4 fill-[#1F2329]">
               <path d="M3 15.5 5.4 6h2.2L6 15.5H3Zm4.9 0L10.3 4.5h2.2L10.9 15.5H7.9Zm5 0L14.8 8H17l-1.9 7.5h-2.2Z" />
             </svg>
           </span>
-          <span className="text-[16px] font-bold tracking-[-0.03em] text-[#1F2329]">
+          <span className="hidden sm:inline text-[16px] font-bold tracking-[-0.03em] text-[#1F2329]">
             mindboard
           </span>
         </button>
 
-        <div className="h-5 w-px bg-[#E5E7EB] mx-0.5" />
+        <div className="hidden sm:block h-5 w-px bg-[#E5E7EB] mx-0.5" />
 
         {/* Board Emoji Picker */}
-        <div ref={emojiRef} className="relative">
+        <div ref={emojiRef} className="relative shrink-0">
           <button
             type="button"
             onClick={() => setShowEmojiPicker((v) => !v)}
             title="Change board icon"
-            className="flex items-center justify-center w-8 h-8 rounded-lg text-[18px] hover:bg-black/5 transition-colors cursor-pointer"
+            className="flex items-center justify-center w-7 sm:w-8 h-8 rounded-lg text-[17px] sm:text-[18px] hover:bg-black/5 transition-colors cursor-pointer"
           >
             {board.emoji}
           </button>
@@ -161,19 +167,22 @@ export const TopBars: React.FC<TopBarsProps> = ({
               setEditingTitle(false);
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === 'Escape') {
+              if (e.key === 'Enter') {
                 store.updateBoardMeta({ title: titleDraft.trim() || 'Untitled Mind Map' });
+                setEditingTitle(false);
+              } else if (e.key === 'Escape') {
+                setTitleDraft(board.title);
                 setEditingTitle(false);
               }
             }}
-            className="text-[14px] font-medium text-[#1F2329] bg-[#F5F6F8] px-2 py-1 rounded-md border border-[#4262FF] outline-none min-w-[140px] max-w-[260px] select-text cursor-text"
+            className="text-[14px] font-medium text-[#1F2329] bg-[#F5F6F8] px-2 py-1 rounded-md border border-[#4262FF] outline-none min-w-[90px] sm:min-w-[140px] max-w-[150px] sm:max-w-[260px] select-text cursor-text"
           />
         ) : (
           <button
             type="button"
             onClick={() => setEditingTitle(true)}
             title="Click to rename"
-            className="text-[14px] font-medium text-[#1F2329] px-2 py-1 rounded-md hover:bg-black/5 transition-colors cursor-text truncate max-w-[240px]"
+            className="hidden sm:block text-[14px] font-medium text-[#1F2329] px-2 py-1 rounded-md hover:bg-black/5 transition-colors cursor-text truncate max-w-[240px]"
           >
             {board.title}
           </button>
@@ -353,7 +362,7 @@ export const TopBars: React.FC<TopBarsProps> = ({
           type="button"
           onClick={onOpenExport}
           title="Export board"
-          className="flex items-center justify-center w-8 h-8 rounded-lg text-[#1F2329] hover:bg-black/5 transition-colors cursor-pointer"
+          className="hidden sm:flex items-center justify-center w-8 h-8 rounded-lg text-[#1F2329] hover:bg-black/5 transition-colors cursor-pointer"
         >
           <Download size={16} />
         </button>

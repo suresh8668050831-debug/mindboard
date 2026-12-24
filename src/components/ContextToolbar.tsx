@@ -19,7 +19,6 @@ import {
   Plus,
   Shuffle,
   Smile,
-  Sparkles,
   StickyNote,
   Strikethrough,
   Trash2,
@@ -44,6 +43,7 @@ import type {
   StickyNote as StickyNoteType,
   TextItem,
 } from '../types/board';
+import { getConnectorEndpoints } from '../utils/connectors';
 import { clamp } from '../utils/id';
 import { getEffectiveFontSize, getEffectiveNodeShape } from '../utils/layout';
 
@@ -63,9 +63,11 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
   const { selectedNode, selectedMap, selectedItem, selectedConnector, viewport } = store;
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const customColorHistoryRef = useRef(false);
 
   useEffect(() => {
     setOpenMenu(null);
+    customColorHistoryRef.current = false;
   }, [selectedNode?.id, selectedItem?.id, selectedConnector?.id]);
 
   useEffect(() => {
@@ -89,7 +91,9 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
 
     const screenX = selectedNode.x * viewport.zoom + viewport.x;
     const screenY = (selectedNode.y - selectedNode.height / 2) * viewport.zoom + viewport.y;
-    const left = clamp(screenX, 290, window.innerWidth - 290);
+    const vw = window.innerWidth;
+    const halfPad = Math.min(290, vw / 2 - 12);
+    const left = vw < 580 ? vw / 2 : clamp(screenX, halfPad, vw - halfPad);
     const top = screenY < 130 ? clamp((selectedNode.y + selectedNode.height / 2) * viewport.zoom + viewport.y + 18, 72, window.innerHeight - 90) : screenY - 58;
 
     const shapeBtnIcon = (sh: NodeShape) => {
@@ -107,7 +111,7 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
     return (
       <div
         ref={barRef}
-        className="fixed z-40 -translate-x-1/2 flex items-center gap-0.5 h-11 px-1.5 rounded-xl ui-panel-lg animate-pop-in"
+        className="fixed z-40 -translate-x-1/2 flex flex-wrap sm:flex-nowrap items-center justify-center gap-0.5 h-auto sm:h-11 py-1 sm:py-0 px-1.5 rounded-xl ui-panel-lg animate-pop-in max-w-[calc(100vw-24px)]"
         style={{ left, top }}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -335,14 +339,20 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
                   <input
                     type="color"
                     value={selectedNode.color}
-                    onChange={(e) =>
+                    onClick={() => {
+                      customColorHistoryRef.current = false;
+                    }}
+                    onChange={(e) => {
+                      const shouldRecord = !customColorHistoryRef.current;
+                      customColorHistoryRef.current = true;
                       store.updateNode(
                         selectedMap.id,
                         selectedNode.id,
                         { color: e.target.value, fillColor: undefined, textColor: undefined },
-                        !isRoot
-                      )
-                    }
+                        !isRoot,
+                        shouldRecord
+                      );
+                    }}
                     className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent"
                   />
                 </label>
@@ -626,19 +636,26 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
                 }}
                 className="w-full flex items-center gap-2 px-3 py-1.5 hover:bg-[#F5F6F8] cursor-pointer"
               >
-                <Sparkles size={14} className="hidden" />
+                <Copy size={14} />
                 Copy text
               </button>
               <div className="my-1 h-px bg-[#ECEEF2]" />
               <button
                 type="button"
                 onClick={() => {
-                  store.deleteSelection();
+                  const res = store.deleteSelection();
                   setOpenMenu(null);
+                  if (res.blockedByLock && !res.deleted) {
+                    onToast('Unlock node before deleting');
+                  }
                 }}
-                className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-[#FFF1F2] text-[#D93025] cursor-pointer"
+                className={`w-full flex items-center justify-between px-3 py-1.5 cursor-pointer ${
+                  selectedNode.locked
+                    ? 'text-[#8C95A6] hover:bg-[#F5F6F8]'
+                    : 'hover:bg-[#FFF1F2] text-[#D93025]'
+                }`}
               >
-                <span className="flex items-center gap-2"><Trash2 size={14} /> Delete</span>
+                <span className="flex items-center gap-2"><Trash2 size={14} /> {selectedNode.locked ? 'Delete (locked)' : 'Delete'}</span>
                 <kbd className="text-[10px] font-mono opacity-75">Del</kbd>
               </button>
             </div>
@@ -653,15 +670,16 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
   // ==========================
   if (selectedItem) {
     const cx = (selectedItem.x + selectedItem.width / 2) * viewport.zoom + viewport.x;
+    const vw = window.innerWidth;
     const top = clamp(selectedItem.y * viewport.zoom + viewport.y - 58, 70, window.innerHeight - 90);
-    const left = clamp(cx, 200, window.innerWidth - 200);
+    const left = vw < 420 ? vw / 2 : clamp(cx, 200, vw - 200);
 
     if (selectedItem.kind === 'sticky') {
       const s = selectedItem as StickyNoteType;
       return (
         <div
           ref={barRef}
-          className="fixed z-40 -translate-x-1/2 flex items-center gap-1 h-11 px-2 rounded-xl ui-panel-lg animate-pop-in"
+          className="fixed z-40 -translate-x-1/2 flex items-center gap-1 h-11 px-2 rounded-xl ui-panel-lg animate-pop-in max-w-[calc(100vw-24px)] overflow-x-auto"
           style={{ left, top }}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -710,9 +728,12 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => store.deleteSelection()}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-[#D93025] hover:bg-[#FFF1F2] cursor-pointer"
-            title="Delete"
+            onClick={() => {
+              const res = store.deleteSelection();
+              if (res.blockedByLock && !res.deleted) onToast('Unlock sticky note before deleting');
+            }}
+            className={`w-7 h-7 rounded-md flex items-center justify-center cursor-pointer ${s.locked ? 'text-[#8C95A6] hover:bg-black/6' : 'text-[#D93025] hover:bg-[#FFF1F2]'}`}
+            title={s.locked ? 'Unlock to delete' : 'Delete'}
           >
             <Trash2 size={14} />
           </button>
@@ -725,7 +746,7 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
       return (
         <div
           ref={barRef}
-          className="fixed z-40 -translate-x-1/2 flex items-center gap-1 h-11 px-2 rounded-xl ui-panel-lg animate-pop-in"
+          className="fixed z-40 -translate-x-1/2 flex items-center gap-1 h-11 px-2 rounded-xl ui-panel-lg animate-pop-in max-w-[calc(100vw-24px)] overflow-x-auto"
           style={{ left, top }}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -733,11 +754,18 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
             <button
               key={c}
               type="button"
+              title={c === 'transparent' ? 'No fill' : c}
               onClick={() => store.updateItem(sh.id, { fillColor: c })}
               className={`w-6 h-6 rounded-full border cursor-pointer hover:scale-110 transition-transform ${
                 sh.fillColor === c ? 'ring-2 ring-[#4262FF]' : 'border-black/15'
               }`}
-              style={{ backgroundColor: c === 'transparent' ? '#fff' : c }}
+              style={{
+                backgroundColor: c === 'transparent' ? '#fff' : c,
+                backgroundImage:
+                  c === 'transparent'
+                    ? 'linear-gradient(to top right, transparent 44%, #E03131 45%, #E03131 55%, transparent 56%)'
+                    : undefined,
+              }}
             />
           ))}
           <div className="h-5 w-px bg-[#E5E7EB] mx-1" />
@@ -750,8 +778,14 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => store.deleteSelection()}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-[#D93025] hover:bg-[#FFF1F2] cursor-pointer"
+            onClick={() => {
+              const res = store.deleteSelection();
+              if (res.blockedByLock && !res.deleted) onToast('Unlock shape before deleting');
+            }}
+            className={`w-7 h-7 rounded-md flex items-center justify-center cursor-pointer ${
+              sh.locked ? 'text-[#8C95A6] hover:bg-black/6' : 'text-[#D93025] hover:bg-[#FFF1F2]'
+            }`}
+            title={sh.locked ? 'Unlock to delete' : 'Delete'}
           >
             <Trash2 size={14} />
           </button>
@@ -764,7 +798,7 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
       return (
         <div
           ref={barRef}
-          className="fixed z-40 -translate-x-1/2 flex items-center gap-1 h-11 px-2 rounded-xl ui-panel-lg animate-pop-in"
+          className="fixed z-40 -translate-x-1/2 flex items-center gap-1 h-11 px-2 rounded-xl ui-panel-lg animate-pop-in max-w-[calc(100vw-24px)] overflow-x-auto"
           style={{ left, top }}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -812,8 +846,14 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
           <div className="h-5 w-px bg-[#E5E7EB] mx-0.5" />
           <button
             type="button"
-            onClick={() => store.deleteSelection()}
-            className="w-7 h-7 rounded flex items-center justify-center text-[#D93025] hover:bg-[#FFF1F2] cursor-pointer"
+            onClick={() => {
+              const res = store.deleteSelection();
+              if (res.blockedByLock && !res.deleted) onToast('Unlock text before deleting');
+            }}
+            className={`w-7 h-7 rounded flex items-center justify-center cursor-pointer ${
+              t.locked ? 'text-[#8C95A6] hover:bg-black/6' : 'text-[#D93025] hover:bg-[#FFF1F2]'
+            }`}
+            title={t.locked ? 'Unlock to delete' : 'Delete'}
           >
             <Trash2 size={14} />
           </button>
@@ -839,8 +879,14 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => store.deleteSelection()}
-          className="w-7 h-7 rounded flex items-center justify-center text-[#D93025] hover:bg-[#FFF1F2] cursor-pointer"
+          onClick={() => {
+            const res = store.deleteSelection();
+            if (res.blockedByLock && !res.deleted) onToast('Unlock frame before deleting');
+          }}
+          className={`w-7 h-7 rounded flex items-center justify-center cursor-pointer ${
+            selectedItem.locked ? 'text-[#8C95A6] hover:bg-black/6' : 'text-[#D93025] hover:bg-[#FFF1F2]'
+          }`}
+          title={selectedItem.locked ? 'Unlock to delete' : 'Delete frame'}
         >
           <Trash2 size={14} />
         </button>
@@ -850,13 +896,16 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
 
   // Connector toolbar
   if (selectedConnector) {
-    const mx = ((selectedConnector.fromPoint.x + selectedConnector.toPoint.x) / 2) * viewport.zoom + viewport.x;
-    const my = ((selectedConnector.fromPoint.y + selectedConnector.toPoint.y) / 2) * viewport.zoom + viewport.y;
+    const { from, to } = getConnectorEndpoints(selectedConnector, store.board.items);
+    const mx = ((from.x + to.x) / 2) * viewport.zoom + viewport.x;
+    const my = ((from.y + to.y) / 2) * viewport.zoom + viewport.y;
+    const vw = window.innerWidth;
+    const left = vw < 420 ? vw / 2 : clamp(mx, 180, vw - 180);
     return (
       <div
         ref={barRef}
-        className="fixed z-40 -translate-x-1/2 flex items-center gap-1 h-10 px-2 rounded-xl ui-panel-lg animate-pop-in"
-        style={{ left: clamp(mx, 160, window.innerWidth - 160), top: clamp(my - 52, 70, window.innerHeight - 90) }}
+        className="fixed z-40 -translate-x-1/2 flex items-center gap-1 h-10 px-2 rounded-xl ui-panel-lg animate-pop-in max-w-[calc(100vw-24px)] overflow-x-auto"
+        style={{ left, top: clamp(my - 52, 70, window.innerHeight - 90) }}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {(['curved', 'straight', 'angled'] as const).map((st) => (
@@ -894,6 +943,7 @@ export const ContextToolbar: React.FC<ContextToolbarProps> = ({
           type="button"
           onClick={() => store.deleteSelection()}
           className="w-7 h-7 rounded flex items-center justify-center text-[#D93025] hover:bg-[#FFF1F2] cursor-pointer"
+          title="Delete connector"
         >
           <Trash2 size={14} />
         </button>

@@ -215,7 +215,7 @@ export function App() {
         store.setZoomLevel(1);
         return;
       }
-      if (e.shiftKey && e.key === '!') {
+      if (e.shiftKey && (e.key === '!' || e.code === 'Digit1')) {
         e.preventDefault();
         handleFitToContent();
         return;
@@ -248,7 +248,6 @@ export function App() {
         if (e.key === 'F2') {
           e.preventDefault();
           if (!store.selectedNode.locked) {
-            store.snapshotHistory();
             store.setEditingNodeId(store.selectedNode.id);
           }
           return;
@@ -268,7 +267,6 @@ export function App() {
       // Edit selected canvas item (Sticky, Shape, Text, Frame) via Enter or F2
       if (store.selectedItem && !store.selectedItem.locked && (e.key === 'Enter' || e.key === 'F2')) {
         e.preventDefault();
-        store.snapshotHistory();
         store.setEditingItemId(store.selectedItem.id);
         return;
       }
@@ -281,7 +279,10 @@ export function App() {
           store.selection.connectorId
         ) {
           e.preventDefault();
-          store.deleteSelection();
+          const res = store.deleteSelection();
+          if (res.blockedByLock && !res.deleted) {
+            showToast('Unlock item before deleting');
+          }
         }
         return;
       }

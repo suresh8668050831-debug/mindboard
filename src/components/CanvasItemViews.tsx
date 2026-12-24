@@ -11,7 +11,7 @@ interface CanvasItemViewProps {
   onPointerDown: (e: React.PointerEvent, item: CanvasItem) => void;
   onResizePointerDown: (e: React.PointerEvent, item: CanvasItem) => void;
   onDoubleClick: (e: React.MouseEvent, item: CanvasItem) => void;
-  onCommitText: (itemId: string, text: string) => void;
+  onCommitText: (itemId: string, text: string, recordHistory?: boolean) => void;
   onCancelEdit: () => void;
   onRenameFrame?: (frameId: string, title: string) => void;
 }
@@ -39,6 +39,8 @@ export const CanvasItemView: React.FC<CanvasItemViewProps> = React.memo(
     const inputRef = useRef<HTMLInputElement>(null);
     const ignoreBlurRef = useRef(false);
     const didSelectRef = useRef(false);
+    const initialTextRef = useRef(item.kind === 'frame' ? item.title : item.text);
+    const didRecordHistoryRef = useRef(false);
     const [draft, setDraft] = useState(item.kind === 'frame' ? item.title : item.text);
 
     // Sync local draft whenever editing starts
@@ -46,9 +48,19 @@ export const CanvasItemView: React.FC<CanvasItemViewProps> = React.memo(
       if (editing) {
         ignoreBlurRef.current = false;
         didSelectRef.current = false;
-        setDraft(item.kind === 'frame' ? item.title : item.text);
+        const init = item.kind === 'frame' ? item.title : item.text;
+        initialTextRef.current = init;
+        didRecordHistoryRef.current = false;
+        setDraft(init);
       }
     }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const commitIfChanged = (val: string) => {
+      if (val === initialTextRef.current) return;
+      const shouldRecord = !didRecordHistoryRef.current;
+      didRecordHistoryRef.current = true;
+      onCommitText(item.id, val, shouldRecord);
+    };
 
     // Focus & select cleanly when entering edit mode
     useEffect(() => {
@@ -130,7 +142,8 @@ export const CanvasItemView: React.FC<CanvasItemViewProps> = React.memo(
                 onClick={(e) => e.stopPropagation()}
                 onBlur={() => {
                   if (ignoreBlurRef.current) return;
-                  onRenameFrame?.(f.id, draft.trim() || f.title);
+                  const next = draft.trim() || f.title;
+                  if (next !== f.title) onRenameFrame?.(f.id, next);
                   onCancelEdit();
                 }}
                 onKeyDown={(e) => {
@@ -138,7 +151,8 @@ export const CanvasItemView: React.FC<CanvasItemViewProps> = React.memo(
                   if (e.key === 'Enter' || e.key === 'Escape') {
                     e.preventDefault();
                     ignoreBlurRef.current = true;
-                    onRenameFrame?.(f.id, draft.trim() || f.title);
+                    const next = draft.trim() || f.title;
+                    if (e.key === 'Enter' && next !== f.title) onRenameFrame?.(f.id, next);
                     onCancelEdit();
                   }
                 }}
@@ -212,11 +226,11 @@ export const CanvasItemView: React.FC<CanvasItemViewProps> = React.memo(
                 onChange={(e) => {
                   const val = e.target.value;
                   setDraft(val);
-                  onCommitText(s.id, val);
+                  commitIfChanged(val);
                 }}
                 onBlur={() => {
                   if (ignoreBlurRef.current) return;
-                  onCommitText(s.id, draft);
+                  commitIfChanged(draft);
                   onCancelEdit();
                 }}
                 onKeyDown={(e) => {
@@ -224,7 +238,7 @@ export const CanvasItemView: React.FC<CanvasItemViewProps> = React.memo(
                   if (e.key === 'Escape') {
                     e.preventDefault();
                     ignoreBlurRef.current = true;
-                    onCommitText(s.id, draft);
+                    commitIfChanged(draft);
                     onCancelEdit();
                   }
                 }}
@@ -319,11 +333,11 @@ export const CanvasItemView: React.FC<CanvasItemViewProps> = React.memo(
                 onChange={(e) => {
                   const val = e.target.value;
                   setDraft(val);
-                  onCommitText(sh.id, val);
+                  commitIfChanged(val);
                 }}
                 onBlur={() => {
                   if (ignoreBlurRef.current) return;
-                  onCommitText(sh.id, draft);
+                  commitIfChanged(draft);
                   onCancelEdit();
                 }}
                 onKeyDown={(e) => {
@@ -331,7 +345,7 @@ export const CanvasItemView: React.FC<CanvasItemViewProps> = React.memo(
                   if (e.key === 'Escape') {
                     e.preventDefault();
                     ignoreBlurRef.current = true;
-                    onCommitText(sh.id, draft);
+                    commitIfChanged(draft);
                     onCancelEdit();
                   }
                 }}
@@ -394,11 +408,11 @@ export const CanvasItemView: React.FC<CanvasItemViewProps> = React.memo(
             onChange={(e) => {
               const val = e.target.value;
               setDraft(val);
-              onCommitText(t.id, val);
+              commitIfChanged(val);
             }}
             onBlur={() => {
               if (ignoreBlurRef.current) return;
-              onCommitText(t.id, draft);
+              commitIfChanged(draft);
               onCancelEdit();
             }}
             onKeyDown={(e) => {
@@ -406,7 +420,7 @@ export const CanvasItemView: React.FC<CanvasItemViewProps> = React.memo(
               if (e.key === 'Escape') {
                 e.preventDefault();
                 ignoreBlurRef.current = true;
-                onCommitText(t.id, draft);
+                commitIfChanged(draft);
                 onCancelEdit();
               }
             }}
